@@ -26,7 +26,17 @@ type Failure =
   | "missing_info"
   | "portone_error";
 
-async function fetchPortOne(id: string, userId: string): Promise<Verified | Failure> {
+// 원인 파악용 기록 (개인정보 없이 상태·항목 유무만) → private.identity_attempts
+type Diag = {
+  http?: number;
+  status?: string;
+  hasCi?: boolean;
+  hasBirth?: boolean;
+  gender?: string | null;
+  phoneMatched?: boolean;
+};
+
+async function fetchPortOne(id: string, userId: string, diag: Diag): Promise<Verified | Failure> {
   const secret = process.env.PORTONE_API_SECRET;
   if (!secret) return "unavailable";
 
@@ -34,10 +44,12 @@ async function fetchPortOne(id: string, userId: string): Promise<Verified | Fail
     headers: { Authorization: `PortOne ${secret}` },
     cache: "no-store",
   });
+  diag.http = res.status;
   if (res.status === 401 || res.status === 403) return "portone_auth";
   if (res.status === 404) return "not_found";
   if (!res.ok) return "portone_error";
   const body = await res.json();
+  diag.status = typeof body.status === "string" ? body.status : undefined;
   if (body.status !== "VERIFIED" || !body.verifiedCustomer) return "not_verified";
 
   let custom: { uid?: unknown; phone?: unknown } = {};
@@ -47,6 +59,10 @@ async function fetchPortOne(id: string, userId: string): Promise<Verified | Fail
   if (custom.uid !== userId) return "uid_mismatch";
 
   const c = body.verifiedCustomer;
+  diag.hasCi = Boolean(c.ci);
+  diag.hasBirth = Boolean(c.birthDate);
+  diag.gender = typeof c.gender === "string" ? c.gender : null;
+  diag.phoneMatched = typeof custom.phone === "string" && c.phoneNumber === custom.phone;
   if (typeof custom.phone !== "string" || c.phoneNumber !== custom.phone) return "mismatch";
   // 같은 성별 매칭에 쓰므로 인증기관이 확인한 성별·CI가 있어야 한다 (PASS는 항상 제공)
   if (!c.ci || !c.birthDate || (c.gender !== "MALE" && c.gender !== "FEMALE")) return "missing_info";
@@ -65,16 +81,30 @@ export async function POST(req: Request) {
   if (typeof body.identityVerificationId !== "string") {
     return NextResponse.json({ result: "error" }, { status: 400 });
   }
-  const verified = await fetchPortOne(body.identityVerificationId, user.id);
-  if (typeof verified === "string") {
-    return NextResponse.json({ result: verified }, { status: verified === "unavailable" ? 503 : 400 });
-  }
-
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!serviceKey) return NextResponse.json({ result: "error" }, { status: 500 });
   const admin = createAdmin(process.env.NEXT_PUBLIC_SUPABASE_URL!, serviceKey, {
     auth: { persistSession: false },
   });
+
+  const diag: Diag = {};
+  const log = (result: string) =>
+    admin.rpc("log_identity_attempt", {
+      p_user: user.id,
+      p_result: result,
+      p_http: diag.http ?? null,
+      p_status: diag.status ?? null,
+      p_has_ci: diag.hasCi ?? null,
+      p_has_birth: diag.hasBirth ?? null,
+      p_gender: diag.gender ?? null,
+      p_phone_matched: diag.phoneMatched ?? null,
+    });
+
+  const verified = await fetchPortOne(body.identityVerificationId, user.id, diag);
+  if (typeof verified === "string") {
+    await log(verified);
+    return NextResponse.json({ result: verified }, { status: verified === "unavailable" ? 503 : 400 });
+  }
 
   // CI 원문은 저장하지 않고 해시만 보관 (중복 가입 방지용)
   const ciHash = createHash("sha256").update(verified.ci).digest("hex");
@@ -84,7 +114,11 @@ export async function POST(req: Request) {
     p_gender: verified.gender,
     p_ci_hash: ciHash,
   });
-  if (error) return NextResponse.json({ result: "error" }, { status: 500 });
+  if (error) {
+    await log("db_error");
+    return NextResponse.json({ result: "error" }, { status: 500 });
+  }
+  await log(data as string);
 
   // 만 19세 미만이거나 이미 가입된 휴대폰이면 가입비를 환불한다 (포트원 취소가 성공했을 때만 DB에 환불 표시)
   if (data === "underage" || data === "duplicate") {
