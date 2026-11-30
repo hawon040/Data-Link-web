@@ -30,7 +30,17 @@ function Complete() {
       });
   }, [params, router]);
 
-  return <p className="px-6 pt-32 text-center text-[14px]">{msg}</p>;
+  const failed = !msg.endsWith("…");
+  return (
+    <div className="px-6 pt-32 text-center">
+      <p className="text-[14px]">{msg}</p>
+      {failed && (
+        <a href="/signup/phone" className="mt-6 inline-block rounded-[12px] border border-ink bg-card px-5 py-3 text-[14px] font-bold">
+          다시 인증하기
+        </a>
+      )}
+    </div>
+  );
 }
 
 export default function CompletePage() {

@@ -15,7 +15,16 @@ import { createClient } from "@/lib/supabase/server";
 // customData 에는 인증 창을 연 계정 id와 입력한 번호가 들어 있다 (view.tsx). 다른 계정의 인증 건을 가져다 쓰는 것을 막는다.
 
 type Verified = { birthDate: string; gender: "M" | "F"; ci: string };
-type Failure = "mismatch" | "unavailable" | "error";
+// 실패 이유를 나눠서 돌려준다 (화면에서 원인을 알 수 있게, 개인정보는 넣지 않음)
+type Failure =
+  | "mismatch"
+  | "unavailable"
+  | "portone_auth"
+  | "not_found"
+  | "not_verified"
+  | "uid_mismatch"
+  | "missing_info"
+  | "portone_error";
 
 async function fetchPortOne(id: string, userId: string): Promise<Verified | Failure> {
   const secret = process.env.PORTONE_API_SECRET;
@@ -25,20 +34,22 @@ async function fetchPortOne(id: string, userId: string): Promise<Verified | Fail
     headers: { Authorization: `PortOne ${secret}` },
     cache: "no-store",
   });
-  if (!res.ok) return "error";
+  if (res.status === 401 || res.status === 403) return "portone_auth";
+  if (res.status === 404) return "not_found";
+  if (!res.ok) return "portone_error";
   const body = await res.json();
-  if (body.status !== "VERIFIED" || !body.verifiedCustomer) return "error";
+  if (body.status !== "VERIFIED" || !body.verifiedCustomer) return "not_verified";
 
   let custom: { uid?: unknown; phone?: unknown } = {};
   try {
     custom = JSON.parse(body.customData ?? "{}");
   } catch {}
-  if (custom.uid !== userId) return "error";
+  if (custom.uid !== userId) return "uid_mismatch";
 
   const c = body.verifiedCustomer;
   if (typeof custom.phone !== "string" || c.phoneNumber !== custom.phone) return "mismatch";
   // 같은 성별 매칭에 쓰므로 인증기관이 확인한 성별·CI가 있어야 한다 (PASS는 항상 제공)
-  if (!c.ci || !c.birthDate || (c.gender !== "MALE" && c.gender !== "FEMALE")) return "error";
+  if (!c.ci || !c.birthDate || (c.gender !== "MALE" && c.gender !== "FEMALE")) return "missing_info";
 
   return { birthDate: c.birthDate, gender: c.gender === "FEMALE" ? "F" : "M", ci: c.ci };
 }

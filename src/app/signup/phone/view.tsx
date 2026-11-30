@@ -16,6 +16,12 @@ export const IDENTITY_ERRORS: Record<string, string> = {
   mismatch: "입력한 번호와 인증한 휴대폰 번호가 달라요.",
   unavailable: "본인인증 서비스를 준비 중이에요. 잠시 후 다시 시도해 주세요.",
   need_payment: "가입비 결제를 먼저 마쳐 주세요.",
+  portone_auth: "인증 확인 서버 설정 오류예요(포트원 키). 운영자에게 알려 주세요.",
+  not_found: "인증 기록을 찾지 못했어요. 다시 시도해 주세요.",
+  not_verified: "본인인증이 완료되지 않았어요. 다시 시도해 주세요.",
+  uid_mismatch: "다른 계정에서 시작한 인증이에요. 다시 시도해 주세요.",
+  missing_info: "인증 결과에 생년월일·성별 정보가 없어요. PASS(통신사) 인증으로 다시 시도해 주세요.",
+  portone_error: "인증 확인 중 오류가 났어요. 잠시 뒤 다시 시도해 주세요.",
 };
 
 export default function PhoneView({ userId, preview = false }: { userId?: string; preview?: boolean }) {
