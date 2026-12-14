@@ -33,3 +33,19 @@ export function identityVerificationIdFor(userId: string) {
   const rand = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   return `iv-${userId.replace(/-/g, "")}-${rand}`;
 }
+
+// 가입 때 고른 성별 (모바일 인증 창이 페이지 이동으로 끝나도 서버에 보낼 수 있게 잠시 보관)
+const GENDER_KEY = "ranpick_gender";
+export function rememberGender(g: "M" | "F") {
+  try {
+    sessionStorage.setItem(GENDER_KEY, g);
+  } catch {}
+}
+export function recallGender(): "M" | "F" | null {
+  try {
+    const g = sessionStorage.getItem(GENDER_KEY);
+    return g === "M" || g === "F" ? g : null;
+  } catch {
+    return null;
+  }
+}

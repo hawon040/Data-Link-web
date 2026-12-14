@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { recallPhone } from "@/lib/phone";
+import { recallGender, recallPhone } from "@/lib/phone";
 import { IDENTITY_ERRORS } from "../view";
 
 // 모바일에서 포트원 인증 창이 페이지 이동 방식으로 끝났을 때 돌아오는 곳
@@ -20,7 +20,7 @@ function Complete() {
     fetch("/api/identity", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ identityVerificationId: id, phone: recallPhone() || undefined }),
+      body: JSON.stringify({ identityVerificationId: id, phone: recallPhone() || undefined, gender: recallGender() ?? undefined }),
     })
       .then((r) => r.json())
       .catch(() => ({ result: "error" }))

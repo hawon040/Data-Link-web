@@ -25,6 +25,7 @@ type Failure =
   | "not_verified"
   | "uid_mismatch"
   | "missing_info"
+  | "need_gender"
   | "portone_error";
 
 // 원인 파악용 기록 (개인정보 없이 상태·항목 유무만) → private.identity_attempts
@@ -37,7 +38,13 @@ type Diag = {
   phoneMatched?: boolean;
 };
 
-async function fetchPortOne(id: string, userId: string, inputPhone: string | null, diag: Diag): Promise<Verified | Failure> {
+async function fetchPortOne(
+  id: string,
+  userId: string,
+  inputPhone: string | null,
+  inputGender: "M" | "F" | null,
+  diag: Diag,
+): Promise<Verified | Failure> {
   const secret = process.env.PORTONE_API_SECRET;
   if (!secret) return "unavailable";
 
@@ -71,10 +78,13 @@ async function fetchPortOne(id: string, userId: string, inputPhone: string | nul
   const expected = inputPhone ?? (typeof custom.phone === "string" ? custom.phone : null);
   diag.phoneMatched = expected ? c.phoneNumber === expected : undefined;
   if (expected && c.phoneNumber !== expected) return "mismatch";
-  // 같은 성별 매칭에 쓰므로 인증기관이 확인한 성별·CI가 있어야 한다 (PASS는 항상 제공)
-  if (!c.ci || !c.birthDate || (c.gender !== "MALE" && c.gender !== "FEMALE")) return "missing_info";
+  // 만 19세 확인·중복 가입 방지에 쓰므로 생년월일·CI는 인증 결과에 꼭 있어야 한다
+  if (!c.ci || !c.birthDate) return "missing_info";
+  // 성별: 인증기관이 주면 그 값, 아니면 사용자가 고른 값 (KG이니시스 통합인증은 성별을 주지 않음 — 2026-12-14 결정)
+  const gender = c.gender === "FEMALE" ? "F" : c.gender === "MALE" ? "M" : inputGender;
+  if (!gender) return "need_gender";
 
-  return { birthDate: c.birthDate, gender: c.gender === "FEMALE" ? "F" : "M", ci: c.ci };
+  return { birthDate: c.birthDate, gender, ci: c.ci };
 }
 
 export async function POST(req: Request) {
@@ -108,7 +118,8 @@ export async function POST(req: Request) {
     });
 
   const inputPhone = typeof body.phone === "string" && /^\d{10,11}$/.test(body.phone) ? body.phone : null;
-  const verified = await fetchPortOne(body.identityVerificationId, user.id, inputPhone, diag);
+  const inputGender = body.gender === "M" || body.gender === "F" ? body.gender : null;
+  const verified = await fetchPortOne(body.identityVerificationId, user.id, inputPhone, inputGender, diag);
   if (typeof verified === "string") {
     await log(verified);
     return NextResponse.json({ result: verified }, { status: verified === "unavailable" ? 503 : 400 });
