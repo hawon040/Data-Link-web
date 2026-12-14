@@ -26,3 +26,10 @@ export function recallPhone() {
     return "";
   }
 }
+
+// 본인인증 번호: iv-{계정 id(하이픈 제거 32자)}-{무작위 12자}
+// 서버(/api/identity)가 앞부분으로 이 계정에서 시작한 인증인지 확인한다
+export function identityVerificationIdFor(userId: string) {
+  const rand = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  return `iv-${userId.replace(/-/g, "")}-${rand}`;
+}

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Card, Headline, Screen } from "@/components/screen";
 import { BlockButton } from "@/components/ui";
-import { formatPhone, isPhone, recallPhone } from "@/lib/phone";
+import { formatPhone, identityVerificationIdFor, isPhone, recallPhone, rememberPhone } from "@/lib/phone";
 
 // Figma 33 · 휴대폰 인증 분기 (13:83)
 // 포트원 V2 · KG이니시스 통합인증 창 → /api/identity 가 포트원에서 결과를 직접 조회하고 자동 분기
@@ -46,7 +46,10 @@ export default function PhoneView({ userId, preview = false }: { userId?: string
     setBusy(true);
     try {
       const PortOne = await import("@portone/browser-sdk/v2");
-      const id = `identity-${crypto.randomUUID()}`;
+      // 인증 번호에 계정 id를 넣는다: KG이니시스 통합인증은 customData를 결과에 돌려주지 않아서
+      // 서버가 이 번호로 '이 계정에서 시작한 인증'인지 확인한다 (/api/identity)
+      const id = identityVerificationIdFor(userId);
+      rememberPhone(phone);
       const res = await PortOne.requestIdentityVerification({
         storeId,
         channelKey,
@@ -63,7 +66,7 @@ export default function PhoneView({ userId, preview = false }: { userId?: string
       const r = await fetch("/api/identity", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ identityVerificationId: id }),
+        body: JSON.stringify({ identityVerificationId: id, phone }),
       });
       const { result } = await r.json().catch(() => ({ result: "error" }));
       if (result === "ok") router.push("/signup/verified");
@@ -123,6 +126,9 @@ export default function PhoneView({ userId, preview = false }: { userId?: string
         <p className="mt-2 text-[12px] text-alert">휴대폰 번호를 다시 확인해 주세요.</p>
       )}
       <p className="mt-3 text-[12px] text-muted">PASS(통신사) 인증 창이 열려요. 입력한 번호로 인증해 주세요.</p>
+      <p className="mt-1 text-[12px] text-muted">
+        휴대폰 PASS 앱에 ‘PASS인증서’가 있어야 해요. 없으면 PASS 앱에서 먼저 발급해 주세요.
+      </p>
       {error && <p className="mt-3 text-[12px] text-alert">{error}</p>}
     </Screen>
   );

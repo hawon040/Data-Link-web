@@ -12,7 +12,8 @@ import { createClient } from "@/lib/supabase/server";
 // 클라이언트가 보낸 값은 믿지 않고, 포트원 API로 인증 건을 직접 조회해서 판단한다.
 //   GET https://api.portone.io/identity-verifications/{id}  (Authorization: PortOne {secret})
 //   응답 스키마: VerifiedIdentityVerification.verifiedCustomer { birthDate(yyyy-MM-dd), gender(MALE|FEMALE|OTHER), ci, phoneNumber(숫자만) }
-// customData 에는 인증 창을 연 계정 id와 입력한 번호가 들어 있다 (view.tsx). 다른 계정의 인증 건을 가져다 쓰는 것을 막는다.
+// 인증 번호는 iv-{계정 id}-{무작위} 형식이다 (view.tsx). 다른 계정의 인증 건을 가져다 쓰는 것을 막는다.
+// 화면에 입력한 번호는 요청 body.phone 으로 받아 실제 인증한 번호와 비교한다.
 
 type Verified = { birthDate: string; gender: "M" | "F"; ci: string };
 // 실패 이유를 나눠서 돌려준다 (화면에서 원인을 알 수 있게, 개인정보는 넣지 않음)
@@ -36,7 +37,7 @@ type Diag = {
   phoneMatched?: boolean;
 };
 
-async function fetchPortOne(id: string, userId: string, diag: Diag): Promise<Verified | Failure> {
+async function fetchPortOne(id: string, userId: string, inputPhone: string | null, diag: Diag): Promise<Verified | Failure> {
   const secret = process.env.PORTONE_API_SECRET;
   if (!secret) return "unavailable";
 
@@ -52,18 +53,24 @@ async function fetchPortOne(id: string, userId: string, diag: Diag): Promise<Ver
   diag.status = typeof body.status === "string" ? body.status : undefined;
   if (body.status !== "VERIFIED" || !body.verifiedCustomer) return "not_verified";
 
+  // 이 계정에서 시작한 인증인지: 인증 번호 앞부분(iv-{계정 id})으로 확인한다.
+  // KG이니시스 통합인증은 customData를 결과에 돌려주지 않는 경우가 있어 customData는 예전 번호 형식일 때만 본다.
   let custom: { uid?: unknown; phone?: unknown } = {};
   try {
-    custom = JSON.parse(body.customData ?? "{}");
+    const raw = body.customData;
+    custom = typeof raw === "string" ? JSON.parse(raw) : (raw ?? {});
   } catch {}
-  if (custom.uid !== userId) return "uid_mismatch";
+  const ownsId = id.startsWith(`iv-${userId.replace(/-/g, "")}-`) || custom.uid === userId;
+  if (!ownsId) return "uid_mismatch";
 
   const c = body.verifiedCustomer;
   diag.hasCi = Boolean(c.ci);
   diag.hasBirth = Boolean(c.birthDate);
   diag.gender = typeof c.gender === "string" ? c.gender : null;
-  diag.phoneMatched = typeof custom.phone === "string" && c.phoneNumber === custom.phone;
-  if (typeof custom.phone !== "string" || c.phoneNumber !== custom.phone) return "mismatch";
+  // 화면에 입력한 번호와 실제 인증한 번호가 같은지 (입력값이 없으면 건너뜀 — 인증 자체는 PASS가 본인 확인)
+  const expected = inputPhone ?? (typeof custom.phone === "string" ? custom.phone : null);
+  diag.phoneMatched = expected ? c.phoneNumber === expected : undefined;
+  if (expected && c.phoneNumber !== expected) return "mismatch";
   // 같은 성별 매칭에 쓰므로 인증기관이 확인한 성별·CI가 있어야 한다 (PASS는 항상 제공)
   if (!c.ci || !c.birthDate || (c.gender !== "MALE" && c.gender !== "FEMALE")) return "missing_info";
 
@@ -100,7 +107,8 @@ export async function POST(req: Request) {
       p_phone_matched: diag.phoneMatched ?? null,
     });
 
-  const verified = await fetchPortOne(body.identityVerificationId, user.id, diag);
+  const inputPhone = typeof body.phone === "string" && /^\d{10,11}$/.test(body.phone) ? body.phone : null;
+  const verified = await fetchPortOne(body.identityVerificationId, user.id, inputPhone, diag);
   if (typeof verified === "string") {
     await log(verified);
     return NextResponse.json({ result: verified }, { status: verified === "unavailable" ? 503 : 400 });
